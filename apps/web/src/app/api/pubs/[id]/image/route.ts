@@ -28,7 +28,12 @@ const Body = z.object({
 });
 
 const PLATFORM: Record<string, string> = { meta: "Facebook et Instagram", instagram: "Instagram", linkedin: "LinkedIn", google: "Google", tiktok: "TikTok", other: "les réseaux sociaux" };
-const ASPECT: Record<string, string> = { square: "carré (1:1)", portrait: "vertical (4:5 ou 9:16)", landscape: "horizontal (16:9)" };
+const ASPECT: Record<string, string> = {
+  square: "carré (1:1)",
+  portrait: "vertical (4:5 ou 9:16)",
+  story: "vertical plein écran (9:16) pour les stories et les reels ; garder les 14 % du haut et les 20 % du bas sans aucun texte (l'interface d'Instagram et de Facebook les recouvre), titre et informations clés au centre",
+  landscape: "horizontal (16:9)",
+};
 
 interface Ref { kind: keyof typeof ASSET_KIND_LABEL; note: string | null; description: string | null; url?: string }
 
@@ -181,7 +186,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   }
   if (!image) {
     if (inspiration_urls.length) notices.push("Les images jointes n'ont pas été utilisées : le générateur Hermes ne reçoit que du texte.");
-    const r = await bridgeFetch("/images", { body: { prompt, aspect_ratio: aspect }, signal: AbortSignal.timeout(280_000) }).catch(() => null);
+    const r = await bridgeFetch("/images", { body: { prompt, aspect_ratio: aspect === "story" ? "portrait" : aspect }, signal: AbortSignal.timeout(280_000) }).catch(() => null);
     if (!r) return NextResponse.json({ error: "Le pont ne répond pas ou la génération a pris trop de temps." }, { status: 504 });
     const out = (await r.json().catch(() => ({}))) as { image_data?: string; error?: string };
     if (!r.ok || !out.image_data) return NextResponse.json({ error: out.error ?? "La génération a échoué." }, { status: 502 });

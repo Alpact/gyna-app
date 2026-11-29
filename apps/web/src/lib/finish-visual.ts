@@ -12,8 +12,8 @@ export interface VisualChecks {
   avertissements: string[];
 }
 
-const WIDTH = { square: 1080, portrait: 1080, landscape: 1280 } as const;
-const DEFAULT_RATIO = { square: "1:1", portrait: "4:5", landscape: "16:9" } as const;
+const WIDTH = { square: 1080, portrait: 1080, story: 1080, landscape: 1280 } as const;
+const DEFAULT_RATIO = { square: "1:1", portrait: "4:5", story: "9:16", landscape: "16:9" } as const;
 type Aspect = keyof typeof WIDTH;
 
 /** Format cible d'un visuel : celui que la charte donne aux images et carrousels, sinon 4:5 en vertical. */

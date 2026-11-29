@@ -7,7 +7,7 @@ import type { Asset } from "./AssetLibrary";
 /** Relevé de la finition d'un visuel (voir lib/finish-visual) ; seuls les avertissements sont montrés. */
 export interface AdImage { id: string; url: string; aspect: string; created_at: string; slide?: number; prompt?: string; checks?: { avertissements?: string[] } | null }
 
-const ASPECT: Record<(typeof IMAGE_ASPECTS)[number], string> = { square: "Carré", portrait: "Vertical", landscape: "Horizontal" };
+const ASPECT: Record<(typeof IMAGE_ASPECTS)[number], string> = { square: "Carré (1:1)", portrait: "Vertical (4:5)", story: "Story / Reel (9:16)", landscape: "Horizontal (16:9)" };
 
 /**
  * Visuel d'une pub : la dernière image générée, et de quoi en demander une (ou une autre) à partir du brief,
@@ -75,6 +75,33 @@ export function AdVisual({ adId, images, assets, hasBrief }: { adId: string; ima
   };
 
   /** Refait la version affichée avec un changement (ou une consigne complète éditée à la main). */
+  /** Décline la version affichée dans un autre format (9:16 pour les stories et les reels) : même visuel, même textes, recomposé. */
+  const decline = async (to: (typeof IMAGE_ASPECTS)[number]) => {
+    if (!current) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await fetch(`/api/pubs/${adId}/image`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          aspect: to,
+          inspiration_urls: [current.url],
+          note: "Reprendre exactement l'image jointe : mêmes textes mot pour mot, même photo et même personne, mêmes couleurs, même typographie. Seule la composition change pour remplir le nouveau format.",
+        }),
+      });
+      if (!r.ok) setError(((await r.json().catch(() => ({}))) as { error?: string }).error ?? "La déclinaison a échoué.");
+      else {
+        setShown(0);
+        router.refresh();
+      }
+    } catch {
+      setError("La déclinaison a été interrompue. Réessayez.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const regenerate = async () => {
     if (!current) return;
     setBusy(true);
@@ -158,7 +185,14 @@ export function AdVisual({ adId, images, assets, hasBrief }: { adId: string; ima
                 </>
               ) : null}
             </span>
-            <a href={current.url} target="_blank" rel="noreferrer" className="card-link">Ouvrir l'image</a>
+            <span className="row" style={{ gap: 10 }}>
+              {current.aspect !== "story" ? (
+                <button type="button" className="link-btn" disabled={busy} onClick={() => decline("story")} title="Même visuel recomposé en 9:16 pour les stories et les reels, ajouté comme nouvelle version.">
+                  {busy ? "Déclinaison en cours…" : "Décliner en 9:16"}
+                </button>
+              ) : <span className="muted">Story / Reel (9:16)</span>}
+              <a href={current.url} target="_blank" rel="noreferrer" className="card-link">Ouvrir l'image</a>
+            </span>
           </div>
           {current.checks?.avertissements?.length ? (
             <ul className="notice" style={{ margin: 0, paddingLeft: 30, fontSize: 13 }} aria-label="Vérifications de la charte">

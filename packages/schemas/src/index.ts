@@ -542,7 +542,7 @@ export const ASSET_KIND_LABEL: Record<(typeof ASSET_KINDS)[number], string> = {
   inspiration: "Inspiration",
   charte: "Charte graphique",
 };
-export const IMAGE_ASPECTS = ["square", "portrait", "landscape"] as const;
+export const IMAGE_ASPECTS = ["square", "portrait", "story", "landscape"] as const;
 
 export const DescribeAdReferenceInput = z.object({
   mission_token: z.string(),

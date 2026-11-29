@@ -10,7 +10,7 @@ import "server-only";
 export const openrouterEnabled = () => !!process.env.OPENROUTER_API_KEY;
 
 /** Rapports acceptés par l'API : 4:5 n'en fait pas partie, le vertical part en 3:4 puis l'app recadre au format de la charte. */
-const RATIO = { square: "1:1", portrait: "3:4", landscape: "16:9" } as const;
+const RATIO = { square: "1:1", portrait: "3:4", story: "9:16", landscape: "16:9" } as const;
 
 export interface OpenRouterImage {
   data: Buffer;
