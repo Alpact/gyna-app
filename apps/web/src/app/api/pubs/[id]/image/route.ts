@@ -5,7 +5,7 @@ import { getSession } from "@/lib/supabase/server";
 import { bridgeFetch } from "@/lib/bridge";
 import { parseDataUrl, publicPrefix, storeImage } from "@/lib/media";
 import { fetchLogo, finishVisual, logoZonePrompt, LOGO_POSITIONS, parseLogoInstruction, targetRatio, type LogoOverride, type VisualChecks } from "@/lib/finish-visual";
-import { generateWithOpenRouter, openrouterEnabled } from "@/lib/openrouter-image";
+import { generateWithOpenRouter, openrouterEnabled, readImageTexts } from "@/lib/openrouter-image";
 
 // La génération prend souvent plus d'une minute.
 export const maxDuration = 300;
@@ -18,6 +18,8 @@ const Body = z.object({
   slide: z.number().int().min(0).max(30).default(0),
   /** Modifier une version déjà générée : son identifiant et ce qu'il faut changer (le reste de la consigne est repris). */
   base_image_id: z.string().uuid().optional(),
+  /** Décliner la version `base_image_id` dans un autre format (9:16 pour les stories) : mêmes textes, même photo, recomposée. */
+  decline_to: z.enum(IMAGE_ASPECTS).optional(),
   change: z.string().trim().min(3).max(2000).optional(),
   /** Images jointes à une retouche, déposées avant par /api/files : le rendu doit s'en inspirer. */
   inspiration_urls: z.array(z.string().url()).max(3).default([]),
@@ -89,6 +91,19 @@ function buildPrompt(ad: any, venture: string, aspect: string, refs: Ref[], note
   return lines.join("\n");
 }
 
+/** Consigne d'une déclinaison : la même affiche, recomposée dans un autre format, avec ses textes exacts et rien d'autre. */
+function declinePrompt(aspect: string, texts: string[], logoZone: string | null): string {
+  return [
+    `Recompose l'image fournie au format ${ASPECT[aspect] ?? aspect}. C'est la même affiche, pas une nouvelle : même personne (même visage, même coiffure, mêmes vêtements, même traitement photo), mêmes couleurs, même typographie, mêmes formes et même hiérarchie.`,
+    "Profite de la hauteur : titre plus grand, photo plus grande, éléments mieux répartis, sans grand vide ni bande unie.",
+    texts.length
+      ? `Les seuls textes de l'image sont, mot pour mot et sans rien changer : ${texts.map((t) => `« ${t} »`).join(" ; ")}.`
+      : "L'image n'a pas de texte : n'en ajoute aucun.",
+    "N'ajoute aucun autre texte, aucune pastille, aucune mention, aucun chiffre qui n'est pas déjà dans l'image.",
+    logoZone ?? "",
+  ].filter(Boolean).join("\n");
+}
+
 /** Génère le visuel d'une pub à la demande d'un associé et le range avec la pub. Rien n'est publié. */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -97,7 +112,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const parsed = Body.safeParse(await req.json().catch(() => ({})));
   if (!parsed.success) return NextResponse.json({ error: "Demande invalide" }, { status: 400 });
   let { aspect, slide } = parsed.data;
-  const { note, asset_ids, base_image_id, change, prompt: promptOverride, inspiration_urls, logo: bodyLogo } = parsed.data;
+  const { note, asset_ids, base_image_id, decline_to, change, prompt: promptOverride, inspiration_urls, logo: bodyLogo } = parsed.data;
   // Seules les images déposées chez nous par l'organisation sont envoyées au générateur.
   if (inspiration_urls.some((u) => !u.startsWith(publicPrefix(session.orgId)))) return NextResponse.json({ error: "Image jointe non reconnue." }, { status: 400 });
   const db = session.supabase;
@@ -123,7 +138,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const { data } = await db.from("ad_images").select("prompt, aspect, slide, url, raw_url").eq("id", base_image_id).eq("ad_id", ad.id).maybeSingle();
     if (!data) return NextResponse.json({ error: "Cette version n'existe plus." }, { status: 404 });
     base = data;
-    aspect = data.aspect as typeof aspect;
+    aspect = (decline_to ?? data.aspect) as typeof aspect;
     slide = data.slide ?? 0;
   }
   // Logo : l'emplacement de la charte, sauf si la génération en décide autrement (réglage, ou consigne du type « logo en bas à droite »).
@@ -135,7 +150,21 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   // Seul le logo change : on ne régénère pas, on refait la finition sur l'image brute de la version choisie.
   const logoOnly = !!(base && kit && logoOverride && !promptOverride && !inspiration_urls.length && ((bodyLogo && !change?.trim()) || (bodyLogo === undefined && said.seul)));
   if (logoOnly && !base!.raw_url) return NextResponse.json({ error: "Cette version n'a pas d'image brute (générée avant la finition) : régénérez-la d'abord." }, { status: 400 });
-  const prompt = logoOnly
+  // Déclinaison : la consigne part des textes lus dans l'image elle-même, pas des champs de la pub (qui peuvent avoir changé
+  // depuis), et n'impose ni mention de la charte ni pastille : seul ce qui est déjà sur l'image doit y rester.
+  const declining = !!(base && decline_to);
+  if (declining && !openrouterEnabled()) return NextResponse.json({ error: "Déclinaison impossible sans OpenRouter : le générateur doit voir l'image." }, { status: 503 });
+  let sourceTexts: string[] = [];
+  if (declining) {
+    try {
+      sourceTexts = await readImageTexts(base!.raw_url ?? base!.url);
+    } catch (err) {
+      return NextResponse.json({ error: `Lecture des textes de l'image impossible (${(err as Error).message}).` }, { status: 502 });
+    }
+  }
+  const prompt = declining
+    ? declinePrompt(aspect, sourceTexts, logoZonePrompt(effectiveCoin, effectiveSize))
+    : logoOnly
     ? base!.prompt
     : promptOverride
     ? promptOverride
@@ -160,11 +189,15 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     image = { data: buf, mime: buf[0] === 0xff ? "image/jpeg" : "image/png" };
   } else if (openrouterEnabled()) {
     try {
-      const editing = !!(base && (change || inspiration_urls.length) && !promptOverride);
-      const references = editing
+      const editing = !declining && !!(base && (change || inspiration_urls.length) && !promptOverride);
+      const references = declining
+        ? [base!.raw_url ?? base!.url]
+        : editing
         ? [base!.raw_url ?? base!.url, ...inspiration_urls]
         : ((refs ?? []) as Ref[]).filter((x) => x.kind !== "logo" && x.url).map((x) => x.url!).slice(0, 6);
-      const sent = editing
+      const sent = declining
+        ? prompt
+        : editing
         ? `Retouche l'image fournie (la première image)${change ? ` : ${change}` : ""}. ${inspiration_urls.length ? "Les autres images jointes sont des inspirations : rapproche le rendu de leur style, de leur composition et de leur ambiance, sans les copier ni y reprendre de logo. Garde le texte et le message de la première image. " : "Garde tout le reste strictement identique (composition, texte, couleurs, cadrage, style). "}Laisse vide le coin réservé au logo.`
         : references.length
           ? `${prompt}\n\nLes images jointes sont des références de style et d'ambiance : inspire-toi de leur composition, de leurs couleurs et de leur typographie sans les copier, et n'y reprends aucun logo.`
@@ -174,7 +207,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       cost = g.costUsd;
     } catch (err) {
       const why = (err as Error).message;
-      if (retouch) {
+      if (retouch || declining) {
         const credits = /credits/i.test(why);
         return NextResponse.json(
           { error: credits ? "Retouche impossible : le compte OpenRouter n'a plus de crédit. Rechargez-le sur openrouter.ai, puis relancez ; le visuel n'a pas été touché." : `Retouche impossible, OpenRouter a refusé (${why}). Le visuel n'a pas été touché.` },
@@ -211,6 +244,23 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     checks.avertissements.push(...notices);
     checks.textes = checkBrandText(kit, [ad.headline, ad.primary_text, ...slideTexts]);
     if (checks.textes.length) checks.avertissements.push(`Le texte de la pub enfreint la charte : ${checks.textes.join(", ")}.`);
+  }
+  // Déclinaison : on relit l'image produite et on signale tout texte perdu ou ajouté par le générateur.
+  if (declining) {
+    const got = await readImageTexts(`data:${raw.mime};base64,${raw.data.toString("base64")}`).catch(() => null);
+    const warn: string[] = [];
+    if (!got) warn.push("Les textes de la déclinaison n'ont pas pu être relus : vérifiez-les à l'œil.");
+    else {
+      const norm = (t: string) => t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9€%]+/g, " ").trim();
+      const have = norm(got.join(" "));
+      const want = norm(sourceTexts.join(" "));
+      const missing = sourceTexts.filter((t) => !have.includes(norm(t)));
+      const extra = got.filter((t) => !want.includes(norm(t)));
+      if (missing.length) warn.push(`Textes absents ou modifiés dans la déclinaison : ${missing.map((t) => `« ${t} »`).join(", ")}.`);
+      if (extra.length) warn.push(`Textes ajoutés par le générateur : ${extra.map((t) => `« ${t} »`).join(", ")}.`);
+    }
+    checks = checks ?? { format: null, logo: null, palette: null, textes: [], avertissements: [] };
+    checks.avertissements.push(...warn);
   }
 
   try {

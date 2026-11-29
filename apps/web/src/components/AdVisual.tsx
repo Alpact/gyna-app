@@ -84,11 +84,7 @@ export function AdVisual({ adId, images, assets, hasBrief }: { adId: string; ima
       const r = await fetch(`/api/pubs/${adId}/image`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          aspect: to,
-          inspiration_urls: [current.url],
-          note: "Reprendre exactement l'image jointe : mêmes textes mot pour mot, même photo et même personne, mêmes couleurs, même typographie. Seule la composition change pour remplir le nouveau format.",
-        }),
+        body: JSON.stringify({ base_image_id: current.id, decline_to: to }),
       });
       if (!r.ok) setError(((await r.json().catch(() => ({}))) as { error?: string }).error ?? "La déclinaison a échoué.");
       else {
