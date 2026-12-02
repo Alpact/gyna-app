@@ -7,6 +7,7 @@ import {
   COMPANY_STAGES, companiesQuery, countStages, dayRange, LINEN_LABEL, listMemberIds, PERSON_STAGES, prospectsQuery, PROSPECTS_PAGE_LIMIT,
   siteLogoUrl, sortCompanies, sortProspects, type ProspectFilters,
 } from "@/lib/prospects-query";
+import { streetOf } from "@/lib/prospect-columns";
 import { StatusPill } from "@/components/heat";
 import { Avatar, PersonAvatar } from "@/components/ProspectAvatar";
 import { ProspectDrawer } from "@/components/ProspectDrawer";
@@ -426,7 +427,8 @@ export default async function ProspectsPage({ searchParams }: { searchParams: Pr
                         <Avatar src={siteLogoUrl(c.website)} name={c.name} size={44} shape="square" favicon />
                         <span className="lead-text">
                           <span className="lead-name">{c.name}</span>
-                          <span className="lead-sub">{[c.category, c.city].filter(Boolean).join(" · ") || "Catégorie inconnue"}</span>
+                          <span className="lead-sub">{[c.category, [c.postal_code, c.city].filter(Boolean).join(" ")].filter(Boolean).join(" · ") || "Catégorie inconnue"}</span>
+                          {c.phone ? <span className="lead-sub">{c.phone}</span> : null}
                         </span>
                       </span>
                       <span className="lead-rating">
@@ -644,6 +646,25 @@ async function CompanyPanel({ db, id, closeHref, missionLabelOf }: { db: any; id
           {c.website ? <a href={c.website} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">Site ↗</a> : null}
           {c.phone ? <span className="pill">{c.phone}</span> : null}
         </div>
+        <section className="panel-block">
+          <h3>Coordonnées</h3>
+          <div className="stack" style={{ gap: 6 }}>
+            {[
+              ["Type d'établissement", c.category],
+              ["Téléphone", c.phone],
+              ["Adresse", streetOf(c.address, c.postal_code, c.city)],
+              ["Code postal", c.postal_code],
+              ["Ville", c.city],
+              ["Site web", c.website],
+              ["Note Google", c.rating != null ? `${String(c.rating).replace(".", ",")}/5${c.reviews_count ? ` (${c.reviews_count} avis)` : ""}` : null],
+            ].map(([k, v]) => (
+              <div key={k as string} className="kv">
+                <span className="muted">{k}</span>
+                <span>{v ? (k === "Site web" ? <a href={String(v)} target="_blank" rel="noreferrer">{String(v).replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}</a> : String(v)) : <span className="muted">—</span>}</span>
+              </div>
+            ))}
+          </div>
+        </section>
         <section className="panel-block">
           <h3>{c.linen_potential ? LINEN_LABEL[c.linen_potential] ?? c.linen_potential : "Potentiel pas encore jugé"}</h3>
           {c.linen_reason ? <p>{c.linen_reason}</p> : <p className="muted">Cochez-la et choisissez « Juger le potentiel avec Gyna ».</p>}

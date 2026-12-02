@@ -2,16 +2,21 @@ import { FIT_LABEL, HEAT_LABEL, STATUS_LABEL } from "@gyna/schemas";
 import { LINEN_LABEL } from "./prospects-query";
 
 /**
- * Les colonnes d'un prospect ou d'une entreprise, dans l'ordre de l'export CSV. Brevo reçoit les mêmes : le nom de
- * son champ personnalisé est dans `brevo` (vide : le champ est déjà fourni autrement, FIRSTNAME, LASTNAME ou l'e-mail).
- * Une seule définition pour les deux, afin que ce qu'on retrouve dans Brevo soit ce qu'on voit dans Gyna.
+ * Les colonnes d'un prospect ou d'une entreprise : l'export CSV et Brevo reçoivent exactement les mêmes, dans le même
+ * ordre, et la page Prospects montre les mêmes informations. Le nom du champ personnalisé chez Brevo est dans `brevo`
+ * (vide : l'information part déjà autrement, avec l'adresse e-mail ou FIRSTNAME / LASTNAME).
+ *
+ * Une entreprise (cible établissement) et une personne n'ont pas les mêmes informations : chacune a donc ses colonnes,
+ * une information par colonne (adresse, code postal et ville séparés, téléphone, type d'établissement…), pour pouvoir
+ * filtrer et trier dans Brevo comme dans un tableur.
  */
-export const COLUMNS = [
+export type Column = { key: string; label: string; brevo: string | null };
+
+export const PERSON_COLUMNS: Column[] = [
   { key: "nom", label: "Nom", brevo: null },
-  { key: "entreprise", label: "Entreprise", brevo: "ENTREPRISE" },
   { key: "email", label: "E-mail", brevo: null },
-  { key: "lien", label: "Lien LinkedIn ou Google Maps", brevo: "LIEN" },
-  { key: "titre", label: "Titre ou coordonnées", brevo: "TITRE_OU_COORDONNEES" },
+  { key: "linkedin", label: "Lien LinkedIn", brevo: "LINKEDIN" },
+  { key: "titre", label: "Titre", brevo: "TITRE" },
   { key: "lieu", label: "Lieu", brevo: "LIEU" },
   { key: "venture", label: "Venture", brevo: "VENTURE" },
   { key: "adequation", label: "Adéquation", brevo: "ADEQUATION" },
@@ -20,24 +25,41 @@ export const COLUMNS = [
   { key: "raison_chaleur", label: "Raison de la chaleur", brevo: "RAISON_DE_LA_CHALEUR" },
   { key: "statut", label: "Statut", brevo: "STATUT" },
   { key: "trouve_le", label: "Trouvé le", brevo: "TROUVE_LE" },
-] as const;
+];
 
-export type ColumnKey = (typeof COLUMNS)[number]["key"];
-export type ColumnValues = Record<ColumnKey, string>;
+export const COMPANY_COLUMNS: Column[] = [
+  { key: "entreprise", label: "Entreprise", brevo: "ENTREPRISE" },
+  { key: "email", label: "E-mail", brevo: null },
+  { key: "maps", label: "Google Maps", brevo: "GOOGLE_MAPS" },
+  { key: "type", label: "Type d'établissement", brevo: "TYPE_ETABLISSEMENT" },
+  { key: "telephone", label: "Téléphone", brevo: "TELEPHONE" },
+  { key: "site", label: "Site web", brevo: "SITE_WEB" },
+  { key: "adresse", label: "Adresse", brevo: "ADRESSE" },
+  { key: "code_postal", label: "Code postal", brevo: "CODE_POSTAL" },
+  { key: "ville", label: "Ville", brevo: "VILLE" },
+  { key: "note", label: "Note Google", brevo: "NOTE_GOOGLE" },
+  { key: "venture", label: "Venture", brevo: "VENTURE" },
+  { key: "potentiel", label: "Potentiel", brevo: "POTENTIEL" },
+  { key: "raison_potentiel", label: "Raison du potentiel", brevo: "RAISON_DU_POTENTIEL" },
+  { key: "statut", label: "Statut", brevo: "STATUT" },
+  { key: "source_email", label: "Source de l'e-mail", brevo: "SOURCE_EMAIL" },
+  { key: "trouve_le", label: "Trouvé le", brevo: "TROUVE_LE" },
+];
 
-/** Champs personnalisés à créer chez Brevo, un par colonne qui n'a pas déjà son champ. */
-export const BREVO_ATTRIBUTE_NAMES: string[] = COLUMNS.flatMap((c) => (c.brevo ? [c.brevo] : []));
+export type ColumnValues = Record<string, string>;
+
+/** Champs personnalisés à créer chez Brevo, un par colonne qui n'a pas déjà son champ (sans doublon). */
+export const BREVO_ATTRIBUTE_NAMES: string[] = [...new Set([...PERSON_COLUMNS, ...COMPANY_COLUMNS].flatMap((c) => (c.brevo ? [c.brevo] : [])))];
 
 const day = (d: string) => new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris" }).format(new Date(d));
-const text = (v: unknown) => (v == null ? "" : String(v));
+const text = (v: unknown) => (v == null ? "" : String(v).trim());
 
-/** Valeurs d'une ligne de la page Prospects (personne), telles que dans l'export CSV. */
+/** Valeurs d'une ligne de la page Prospects (personne), telles que dans l'export CSV et dans Brevo. */
 export function personValues(r: any): ColumnValues {
   return {
     nom: text(r.prospects.full_name),
-    entreprise: "",
     email: text(r.prospects.email),
-    lien: text(r.prospects.linkedin_url),
+    linkedin: text(r.prospects.linkedin_url),
     titre: text(r.prospects.headline),
     lieu: text(r.prospects.location),
     venture: text(r.ventures.name),
@@ -50,21 +72,37 @@ export function personValues(r: any): ColumnValues {
   };
 }
 
-/** Valeurs d'une entreprise, telles que dans l'export CSV. */
+/**
+ * La rue seule : l'adresse de Google Maps se termine par « code postal ville, France », déjà donnés dans leurs propres
+ * colonnes, qu'il serait absurde de répéter dans celle-ci.
+ */
+export function streetOf(address: unknown, postalCode: unknown, city: unknown): string {
+  let a = text(address).replace(/,?\s*France\s*$/i, "");
+  const cp = text(postalCode);
+  const ville = text(city);
+  const tail = [cp, ville].filter(Boolean).join(" ");
+  if (tail && a.toLowerCase().endsWith(tail.toLowerCase())) a = a.slice(0, a.length - tail.length);
+  return a.replace(/[,\s]+$/, "").trim();
+}
+
+/** Valeurs d'une entreprise, telles que dans l'export CSV, dans Brevo et sur la page Prospects. */
 export function companyValues(c: any): ColumnValues {
   return {
-    nom: "",
     entreprise: text(c.name),
     email: text(c.email),
-    lien: text(c.maps_url),
-    titre: [c.category, c.phone, c.website, c.rating != null ? `${c.rating}/5` : null].filter(Boolean).join(" · "),
-    lieu: [c.address, [c.postal_code, c.city].filter(Boolean).join(" ")].filter(Boolean).join(", "),
+    maps: text(c.maps_url),
+    type: text(c.category),
+    telephone: text(c.phone),
+    site: text(c.website),
+    adresse: streetOf(c.address, c.postal_code, c.city),
+    code_postal: text(c.postal_code),
+    ville: text(c.city),
+    note: c.rating != null ? `${String(c.rating).replace(".", ",")}/5${c.reviews_count ? ` (${c.reviews_count} avis)` : ""}` : "",
     venture: text(c.ventures.name),
-    adequation: c.linen_potential ? LINEN_LABEL[c.linen_potential] ?? c.linen_potential : "Non jugée",
-    raison_tri: text(c.linen_reason),
-    chaleur: "",
-    raison_chaleur: "",
+    potentiel: c.linen_potential ? LINEN_LABEL[c.linen_potential] ?? c.linen_potential : "Non jugée",
+    raison_potentiel: text(c.linen_reason),
     statut: c.linen_potential === "ecarte" ? "Écartée" : "Nouveau",
+    source_email: text(c.email_source),
     trouve_le: day(c.created_at),
   };
 }

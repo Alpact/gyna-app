@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/supabase/server";
-import { COLUMNS, companyValues, personValues, type ColumnValues } from "@/lib/prospect-columns";
+import { COMPANY_COLUMNS, PERSON_COLUMNS, companyValues, personValues, type Column, type ColumnValues } from "@/lib/prospect-columns";
 import { companiesQuery, FILTER_KEYS, includesCompanies, includesPeople, listMemberIds, prospectsQuery, PROSPECTS_EXPORT_LIMIT, sortCompanies, sortProspects, type ProspectFilters } from "@/lib/prospects-query";
 
 export const dynamic = "force-dynamic";
@@ -34,18 +34,23 @@ export async function GET(req: Request) {
   const companiesRes = (wantCompanies || !onlyIds) && includesCompanies(sp) ? await companiesQuery(session.supabase, sp, PROSPECTS_EXPORT_LIMIT, wantCompanies ? onlyIds : null) : null;
   if (companiesRes?.error) return NextResponse.json({ error: companiesRes.error.message }, { status: 500 });
 
-  const asCells = (v: ColumnValues) => COLUMNS.map((c) => v[c.key]);
-  const companyRows = sortCompanies((companiesRes?.data ?? []) as any[]).map((c: any) => asCells(companyValues(c)));
+  const asCells = (v: ColumnValues, columns: Column[]) => columns.map((c) => v[c.key] ?? "");
+  const companyRows = sortCompanies((companiesRes?.data ?? []) as any[]).map((c: any) => asCells(companyValues(c), COMPANY_COLUMNS));
 
   const rows = sortProspects((data ?? []) as any[]).map((r: any) => [
-    ...asCells(personValues(r)),
+    ...asCells(personValues(r), PERSON_COLUMNS),
     ...(peopleList
       ? [listMembers.get(r.id)?.grade ?? "", listMembers.get(r.id)?.reason ?? "", Object.entries(listMembers.get(r.id)?.attributes ?? {}).map(([k, v]) => `${k} : ${v}`).join(" ; ")]
       : []),
   ]);
-  const labels: string[] = COLUMNS.map((c) => c.label);
-  const head = peopleList ? [...labels, "Classement de la liste", "Raison (liste)", "Champs de la liste"] : labels;
-  const csv = "﻿" + [head, ...rows, ...(peopleList ? [] : companyRows)].map((line) => line.map(cell).join(";")).join("\r\n") + "\r\n";
+  const personLabels: string[] = PERSON_COLUMNS.map((c) => c.label);
+  const head = peopleList ? [...personLabels, "Classement de la liste", "Raison (liste)", "Champs de la liste"] : personLabels;
+  // Personnes et entreprises n'ont pas les mêmes colonnes : chacune son en-tête, l'une après l'autre (la page Prospects
+  // n'en exporte qu'une à la fois).
+  const blocks: string[][][] = [];
+  if (rows.length || !companyRows.length) blocks.push([head, ...rows]);
+  if (!peopleList && companyRows.length) blocks.push([COMPANY_COLUMNS.map((c) => c.label), ...companyRows]);
+  const csv = "\ufeff" + blocks.map((b) => b.map((line) => line.map(cell).join(";")).join("\r\n")).join("\r\n\r\n") + "\r\n";
 
   const name = ["prospects", sp.venture, sp.from && `du-${sp.from}`, sp.to && `au-${sp.to}`].filter(Boolean).join("_");
   return new NextResponse(csv, {

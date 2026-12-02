@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/supabase/server";
 import { ensureBrevoAttributes, isEmail, splitName, upsertBrevoContact, type BrevoContact } from "@/lib/brevo";
-import { BREVO_ATTRIBUTE_NAMES, COLUMNS, companyValues, personValues, type ColumnValues } from "@/lib/prospect-columns";
+import { BREVO_ATTRIBUTE_NAMES, COMPANY_COLUMNS, PERSON_COLUMNS, companyValues, personValues, type Column, type ColumnValues } from "@/lib/prospect-columns";
 import { companiesQuery, FILTER_KEYS, includesCompanies, includesPeople, listMemberIds, prospectsQuery, PROSPECTS_EXPORT_LIMIT, type ProspectFilters } from "@/lib/prospects-query";
 
 export const dynamic = "force-dynamic";
@@ -12,10 +12,10 @@ const MAX_PER_CALL = 60;
 const PARALLEL = 3;
 
 /** Les champs Brevo d'une ligne : les mêmes colonnes que l'export CSV, vides omises, longueur bornée par prudence. */
-function brevoFields(v: ColumnValues): Record<string, string> {
+function brevoFields(v: ColumnValues, columns: Column[]): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const c of COLUMNS) {
-    const value = v[c.key].trim();
+  for (const c of columns) {
+    const value = (v[c.key] ?? "").trim();
     if (c.brevo && value) out[c.brevo] = value.length > 500 ? `${value.slice(0, 497)}…` : value;
   }
   return out;
@@ -48,7 +48,7 @@ export async function POST(req: Request) {
   let placeRows: any[] = [];
   if (ids.length) {
     if (body?.kind === "entreprises") {
-      const r = await db.from("companies").select("id, name, category, brevo_ext_id, address, city, postal_code, phone, website, rating, maps_url, linen_potential, linen_reason, email, created_at, brevo_synced_at, brevo_synced_list_id, ventures!inner(slug, name)").in("id", ids).eq("ventures.slug", sp.venture);
+      const r = await db.from("companies").select("id, name, category, brevo_ext_id, address, city, postal_code, phone, website, rating, reviews_count, maps_url, linen_potential, linen_reason, email, email_source, created_at, brevo_synced_at, brevo_synced_list_id, ventures!inner(slug, name)").in("id", ids).eq("ventures.slug", sp.venture);
       if (r.error) return NextResponse.json({ error: r.error.message }, { status: 500 });
       placeRows = r.data ?? [];
     } else {
@@ -78,12 +78,12 @@ export async function POST(req: Request) {
   for (const r of peopleRows) {
     const email = String(r.prospects.email ?? "").trim();
     if (!refresh && r.brevo_synced_at && Number(r.brevo_synced_list_id) === listId) already++;
-    else jobs.push({ table: "prospect_ventures", id: r.id, noEmail: !isEmail(email), contact: { ...(isEmail(email) ? { email } : { extId: readableId(r.prospects.full_name, r.id) }), ...(r.brevo_ext_id ? { renameFrom: r.brevo_ext_id } : {}), ...splitName(r.prospects.full_name), fields: brevoFields(personValues(r)) } });
+    else jobs.push({ table: "prospect_ventures", id: r.id, noEmail: !isEmail(email), contact: { ...(isEmail(email) ? { email } : { extId: readableId(r.prospects.full_name, r.id) }), ...(r.brevo_ext_id ? { renameFrom: r.brevo_ext_id } : {}), ...splitName(r.prospects.full_name), fields: brevoFields(personValues(r), PERSON_COLUMNS) } });
   }
   for (const c of placeRows) {
     const email = String(c.email ?? "").trim();
     if (!refresh && c.brevo_synced_at && Number(c.brevo_synced_list_id) === listId) already++;
-    else jobs.push({ table: "companies", id: c.id, noEmail: !isEmail(email), contact: { ...(isEmail(email) ? { email } : { extId: readableId(c.name, c.id) }), ...(c.brevo_ext_id ? { renameFrom: c.brevo_ext_id } : {}), lastName: c.name, fields: brevoFields(companyValues(c)) } });
+    else jobs.push({ table: "companies", id: c.id, noEmail: !isEmail(email), contact: { ...(isEmail(email) ? { email } : { extId: readableId(c.name, c.id) }), ...(c.brevo_ext_id ? { renameFrom: c.brevo_ext_id } : {}), lastName: c.name, fields: brevoFields(companyValues(c), COMPANY_COLUMNS) } });
   }
 
   // Un ordre stable, pour reprendre après le dernier contact traité (curseur) ; au plus MAX_PER_CALL par appel.
