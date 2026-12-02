@@ -19,7 +19,23 @@ export async function middleware(request: NextRequest) {
     },
   });
 
-  const { data } = await supabase.auth.getUser();
+  // L'authentification ne doit jamais retenir une page plus de quelques secondes : sans limite, une session périmée qui
+  // se renouvelle mal bloquait toute l'app sur « MIDDLEWARE_INVOCATION_TIMEOUT » (25 s). Au-delà, on repart d'une
+  // connexion propre : cookies de session effacés, retour à la page de connexion.
+  const checked = await Promise.race([
+    supabase.auth.getUser().then((r) => ({ ok: true as const, data: r.data })).catch(() => ({ ok: false as const, data: null })),
+    new Promise<{ ok: false; data: null }>((resolve) => setTimeout(() => resolve({ ok: false, data: null }), 8000)),
+  ]);
+  if (!checked.ok) {
+    if (pathname.startsWith("/api/")) return NextResponse.json({ error: "Session expirée, reconnectez-vous" }, { status: 401 });
+    const url = request.nextUrl.clone();
+    url.pathname = "/login";
+    url.search = "";
+    const out = NextResponse.redirect(url);
+    for (const c of request.cookies.getAll()) if (c.name.startsWith("sb-")) out.cookies.delete(c.name);
+    return out;
+  }
+  const data = checked.data;
   if (!data.user) {
     if (pathname.startsWith("/api/")) return NextResponse.json({ error: "Non connecté" }, { status: 401 });
     const url = request.nextUrl.clone();
