@@ -80,3 +80,16 @@ export const Flame = ({ size = 14 }: P) => (
     <path d="M12 2c1 4 5 5.5 5 11a5 5 0 0 1-10 0c0-2.5 1.2-4 2.5-5 .2 2 1.2 3 2.5 3 0-3-1-5.5 0-9z" fill="#f26b3a" />
   </svg>
 );
+
+/** Le logo réduit de Gyna : trois agents reliés à un nœud central (voir docs/logo). Fond transparent. */
+export const GynaMark = ({ size = 30, line = "#F4F1EA" }: { size?: number; line?: string }) => (
+  <svg width={size} height={size} viewBox="80 70 420 420" aria-hidden="true">
+    <g transform="translate(31 -4)">
+      <g stroke={line} strokeWidth={30} strokeLinecap="round"><line x1="300" y1="120" x2="300.0" y2="250.0" /><line x1="130" y1="190" x2="258.0" y2="272.8" /><line x1="150" y1="400" x2="258.4" y2="327.7" /></g>
+      <circle cx="300" cy="120" r="34" fill="#C6F26B" />
+      <circle cx="130" cy="190" r="34" fill="#B9A7F5" />
+      <circle cx="150" cy="400" r="34" fill="#FF6A3D" />
+      <circle cx="300" cy="300" r="39" fill="none" stroke={line} strokeWidth={34} />
+    </g>
+  </svg>
+);

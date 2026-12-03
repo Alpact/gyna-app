@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { signOut } from "@/app/login/actions";
-import { Spark } from "@/components/icons";
+import { GynaMark } from "@/components/icons";
 import { HelpBubble } from "@/components/HelpBubble";
 import { ViewerNav } from "@/components/ViewerNav";
 import { getSession } from "@/lib/supabase/server";
@@ -20,7 +20,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     return (
       <div className="shell">
         <nav className="rail" aria-label="Navigation principale">
-          <div className="rail-logo"><Spark /></div>
+          <div className="rail-logo"><GynaMark size={34} /></div>
           <ViewerNav />
           <div className="rail-spacer" />
           <form action={signOut}>

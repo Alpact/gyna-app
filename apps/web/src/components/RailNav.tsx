@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { Space } from "@/lib/domains";
 import { SpaceToggle } from "./SpaceToggle";
-import { IconBook, IconChart, IconChat, IconCheck, IconLayers, IconList, IconMegaphone, IconPen, IconProspects, IconRadar, Spark } from "./icons";
+import { IconBook, IconChart, IconChat, IconCheck, IconLayers, IconList, IconMegaphone, IconPen, IconProspects, IconRadar, GynaMark } from "./icons";
 
 type RailLink = { href: string; label: string; icon: (p: { size?: number }) => React.JSX.Element; badge?: boolean; match?: (p: string) => boolean };
 
@@ -68,7 +68,7 @@ export function RailNav({ pending, initials, displayName, prospector = false, sp
   );
   return (
     <nav className="rail" aria-label="Navigation principale">
-      <div className="rail-logo"><Spark /></div>
+      <div className="rail-logo"><GynaMark size={34} /></div>
       {prospector ? null : <SpaceToggle space={space} compact />}
       {top.map((g, i) => renderGroup(g, i > 0))}
       <div className="rail-spacer" />

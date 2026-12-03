@@ -1,5 +1,5 @@
 import { signIn } from "./actions";
-import { Spark } from "@/components/icons";
+import { GynaMark } from "@/components/icons";
 
 export const metadata = { title: "Connexion à Gyna" };
 
@@ -17,8 +17,8 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
     <main className="login">
       <form action={signIn} className="login-card" aria-labelledby="login-title">
         <div className="login-brand">
-          <Spark size={30} />
-          <span>Gyna</span>
+          <GynaMark size={34} />
+          <span className="login-wordmark">gyna<span className="login-wordmark-dot" aria-hidden="true" /></span>
         </div>
 
         <div className="login-intro">

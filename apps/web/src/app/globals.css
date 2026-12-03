@@ -725,6 +725,8 @@ button.chip-select { font-family: inherit; }
   display: flex; flex-direction: column; gap: 18px;
 }
 .login-brand { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 600; color: #fff; }
+.login-wordmark { font-size: 30px; font-weight: 800; letter-spacing: -0.04em; color: #F4F1EA; line-height: 1; display: inline-flex; align-items: baseline; }
+.login-wordmark-dot { width: 7px; height: 7px; border-radius: 50%; background: #C6F26B; margin-left: 3px; }
 .login-intro h1 { font-size: 32px; font-weight: 500; letter-spacing: -0.02em; color: #fff; }
 .login-intro p { margin-top: 6px; font-size: 15px; color: var(--on-shell-2); }
 .login-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--on-shell-2); }

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 400">
+<g transform="translate(40 40) scale(0.625)"><g transform="translate(31 -4)">
+  <g stroke="#14121F" stroke-width="30" stroke-linecap="round"><line x1="300" y1="120" x2="300.0" y2="250.0"/><line x1="130" y1="190" x2="258.0" y2="272.8"/><line x1="150" y1="400" x2="258.4" y2="327.7"/></g>
+  <circle cx="300" cy="120" r="34" fill="#86C232"/><circle cx="130" cy="190" r="34" fill="#B9A7F5"/><circle cx="150" cy="400" r="34" fill="#FF6A3D"/>
+  <circle cx="300" cy="300" r="39" fill="none" stroke="#14121F" stroke-width="34"/>
+</g></g>
+<text x="318" y="262" font-family="Plus Jakarta Sans, Inter, Helvetica, Arial, sans-serif" font-weight="800" font-size="210" letter-spacing="-8" fill="#14121F">gyna</text>
+<circle cx="816" cy="248" r="22" fill="#86C232"/></svg>
