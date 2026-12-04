@@ -127,6 +127,18 @@ export type BrevoCompany = { name: string; website?: string; phone?: string };
  * pour que la carte « Entreprises » de la fiche contact soit remplie. Le contact est retrouvé par son e-mail ou son
  * ext_id. Rend l'identifiant Brevo de l'entreprise, à garder pour ne pas la recréer au prochain envoi.
  */
+/**
+ * Le téléphone au format que Brevo accepte pour une entreprise : chiffres seuls précédés de l'indicatif (+33651893972).
+ * Un numéro français écrit 06… devient +336… ; ce qui ne ressemble pas à un numéro n'est pas envoyé.
+ */
+export function brevoPhone(raw: string | null | undefined): string | undefined {
+  if (!raw) return undefined;
+  let d = raw.replace(/[^\d+]/g, "");
+  if (d.startsWith("00")) d = "+" + d.slice(2);
+  else if (/^0\d{9}$/.test(d)) d = "+33" + d.slice(1);
+  return /^\+\d{8,15}$/.test(d) ? d : undefined;
+}
+
 export async function upsertAndLinkBrevoCompany(
   company: BrevoCompany,
   contact: { email?: string; extId?: string },
@@ -137,17 +149,27 @@ export async function upsertAndLinkBrevoCompany(
   const domain = (company.website ?? "").replace(/^https?:\/\//, "").replace(/^www\./, "").split(/[/?#]/)[0] || undefined;
   const attributes: Record<string, string> = {};
   if (domain) attributes.domain = domain;
-  if (company.phone) attributes.phone_number = company.phone;
+  const phone = brevoPhone(company.phone);
+  if (phone) attributes.phone_number = phone;
+  // Un numéro que Brevo refuse ne doit pas empêcher de créer l'entreprise : on réessaie sans lui.
+  const send = async (method: "PATCH" | "POST", path: string) => {
+    let r = await brevoCall(key, method, path, { name: company.name, attributes });
+    if (r.status === 400 && attributes.phone_number && /phone/i.test(r.message ?? "")) {
+      delete attributes.phone_number;
+      r = await brevoCall(key, method, path, { name: company.name, attributes });
+    }
+    return r;
+  };
   try {
     let id = knownId ?? null;
     if (id) {
-      const r = await brevoCall(key, "PATCH", `/companies/${encodeURIComponent(id)}`, { name: company.name, attributes });
+      const r = await send("PATCH", `/companies/${encodeURIComponent(id)}`);
       // Supprimée entre-temps chez Brevo : on la recrée.
       if (r.status === 404) id = null;
       else if (r.message !== null) return { ok: false, error: `Brevo ${r.status} : ${r.message}` };
     }
     if (!id) {
-      const r = await brevoCall(key, "POST", "/companies", { name: company.name, attributes });
+      const r = await send("POST", "/companies");
       if (r.message !== null || !r.body?.id) return { ok: false, error: `Brevo ${r.status} en créant l'entreprise : ${r.message ?? "pas d'identifiant rendu"}` };
       id = String(r.body.id);
     }
