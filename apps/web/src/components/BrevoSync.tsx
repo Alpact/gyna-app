@@ -47,8 +47,9 @@ export function BrevoSync({ filters, ventureName, defaultListId, kind }: { filte
     setMsg(null);
     try {
       // Brevo limite le rythme : l'envoi se fait par paquets, l'un après l'autre, jusqu'à la fin.
-      const total = { sent: 0, sentWithoutEmail: 0, already: 0, failed: 0 };
+      const total = { sent: 0, sentWithoutEmail: 0, already: 0, failed: 0, linked: 0, companyFailed: 0 };
       let firstError: string | null = null;
+      let companyError: string | null = null;
       let cursor = "";
       let remaining = 0;
       for (let round = 0; round < 200; round++) {
@@ -62,6 +63,9 @@ export function BrevoSync({ filters, ventureName, defaultListId, kind }: { filte
         total.sent += j.sent;
         total.sentWithoutEmail += j.sentWithoutEmail;
         total.failed += j.failed;
+        total.linked += j.linked ?? 0;
+        total.companyFailed += j.companyFailed ?? 0;
+        companyError = companyError ?? j.companyError ?? null;
         if (round === 0) total.already = j.already;
         firstError = firstError ?? j.error;
         cursor = j.cursor ?? cursor;
@@ -69,8 +73,8 @@ export function BrevoSync({ filters, ventureName, defaultListId, kind }: { filte
         if (!remaining) break;
         setMsg({ ok: true, text: `Envoi en cours : ${total.sent + total.failed} traité${total.sent + total.failed > 1 ? "s" : ""}, ${remaining} à venir…` });
       }
-      const detail = `${total.sent} envoyé${total.sent > 1 ? "s" : ""} (dont ${total.sentWithoutEmail} sans e-mail), ${total.already} déjà dans cette liste`;
-      setMsg({ ok: !total.failed, text: total.failed ? `${detail}, ${total.failed} refusé${total.failed > 1 ? "s" : ""} (${firstError}).` : `${detail}.` });
+      const detail = `${total.sent} envoyé${total.sent > 1 ? "s" : ""} (dont ${total.sentWithoutEmail} sans e-mail), ${total.already} déjà dans cette liste${total.linked ? `, ${total.linked} entreprise${total.linked > 1 ? "s" : ""} créée${total.linked > 1 ? "s" : ""} et reliée${total.linked > 1 ? "s" : ""} dans le CRM de Brevo` : ""}${total.companyFailed ? `, ${total.companyFailed} entreprise${total.companyFailed > 1 ? "s" : ""} non reliée${total.companyFailed > 1 ? "s" : ""} (${companyError})` : ""}`;
+      setMsg({ ok: !total.failed && !total.companyFailed, text: total.failed ? `${detail}, ${total.failed} refusé${total.failed > 1 ? "s" : ""} (${firstError}).` : `${detail}.` });
       router.refresh();
     } finally {
       setBusy(false);

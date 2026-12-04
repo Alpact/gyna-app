@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/supabase/server";
-import { ensureBrevoAttributes, isEmail, splitName, upsertBrevoContact, type BrevoContact } from "@/lib/brevo";
+import { ensureBrevoAttributes, isEmail, splitName, upsertAndLinkBrevoCompany, upsertBrevoContact, type BrevoCompany, type BrevoContact } from "@/lib/brevo";
 import { BREVO_ATTRIBUTE_NAMES, COMPANY_COLUMNS, PERSON_COLUMNS, companyValues, personValues, type Column, type ColumnValues } from "@/lib/prospect-columns";
 import { companiesQuery, FILTER_KEYS, includesCompanies, includesPeople, listMemberIds, prospectsQuery, PROSPECTS_EXPORT_LIMIT, type ProspectFilters } from "@/lib/prospects-query";
 
@@ -48,7 +48,7 @@ export async function POST(req: Request) {
   let placeRows: any[] = [];
   if (ids.length) {
     if (body?.kind === "entreprises") {
-      const r = await db.from("companies").select("id, name, category, brevo_ext_id, address, city, postal_code, phone, website, rating, reviews_count, maps_url, linen_potential, linen_reason, email, email_source, created_at, brevo_synced_at, brevo_synced_list_id, ventures!inner(slug, name)").in("id", ids).eq("ventures.slug", sp.venture);
+      const r = await db.from("companies").select("id, name, category, brevo_ext_id, brevo_company_id, address, city, postal_code, phone, website, rating, reviews_count, maps_url, linen_potential, linen_reason, email, email_source, created_at, brevo_synced_at, brevo_synced_list_id, ventures!inner(slug, name)").in("id", ids).eq("ventures.slug", sp.venture);
       if (r.error) return NextResponse.json({ error: r.error.message }, { status: 500 });
       placeRows = r.data ?? [];
     } else {
@@ -68,7 +68,7 @@ export async function POST(req: Request) {
   }
 
   // Sans e-mail, le contact part quand même : Brevo l'identifie alors par un identifiant interne.
-  type Job = { table: "prospect_ventures" | "companies"; id: string; contact: BrevoContact; noEmail: boolean };
+  type Job = { table: "prospect_ventures" | "companies"; id: string; contact: BrevoContact; noEmail: boolean; company?: BrevoCompany; companyId?: string | null };
   // Identifiant lisible d'un contact sans e-mail : c'est ce que Brevo affiche dans sa colonne « Contact ».
   const readableId = (name: string, id: string) => `${name.replace(/\s+/g, " ").trim().slice(0, 60) || "Sans nom"} · ${id.slice(0, 8)}`;
   const jobs: Job[] = [];
@@ -83,7 +83,7 @@ export async function POST(req: Request) {
   for (const c of placeRows) {
     const email = String(c.email ?? "").trim();
     if (!refresh && c.brevo_synced_at && Number(c.brevo_synced_list_id) === listId) already++;
-    else jobs.push({ table: "companies", id: c.id, noEmail: !isEmail(email), contact: { ...(isEmail(email) ? { email } : { extId: readableId(c.name, c.id) }), ...(c.brevo_ext_id ? { renameFrom: c.brevo_ext_id } : {}), lastName: c.name, fields: brevoFields(companyValues(c), COMPANY_COLUMNS) } });
+    else jobs.push({ table: "companies", id: c.id, noEmail: !isEmail(email), contact: { ...(isEmail(email) ? { email } : { extId: readableId(c.name, c.id) }), ...(c.brevo_ext_id ? { renameFrom: c.brevo_ext_id } : {}), lastName: c.name, fields: brevoFields(companyValues(c), COMPANY_COLUMNS) }, company: { name: c.name, website: c.website ?? undefined, phone: c.phone ?? undefined }, companyId: c.brevo_company_id ?? null });
   }
 
   // Un ordre stable, pour reprendre après le dernier contact traité (curseur) ; au plus MAX_PER_CALL par appel.
@@ -102,6 +102,8 @@ export async function POST(req: Request) {
 
   let sent = 0;
   let sentWithoutEmail = 0;
+  let linked = 0;
+  const companyErrors: string[] = [];
   const errors: string[] = [];
   const now = new Date().toISOString();
   for (let i = 0; i < batch.length; i += PARALLEL) {
@@ -114,7 +116,17 @@ export async function POST(req: Request) {
         }
         sent++;
         if (j.noEmail) sentWithoutEmail++;
-        await db.from(j.table).update({ brevo_synced_at: now, brevo_synced_list_id: listId, brevo_ext_id: j.contact.email ? null : j.contact.extId ?? null }).eq("id", j.id);
+        const update: Record<string, unknown> = { brevo_synced_at: now, brevo_synced_list_id: listId, brevo_ext_id: j.contact.email ? null : j.contact.extId ?? null };
+        // Une entreprise devient aussi un objet « Entreprise » du CRM de Brevo, relié au contact (carte « Entreprises »
+        // de la fiche). Un échec ici n'annule pas l'envoi du contact : il est compté à part.
+        if (j.company) {
+          const co = await upsertAndLinkBrevoCompany(j.company, { email: j.contact.email, extId: j.contact.extId }, j.companyId);
+          if (co.ok) {
+            linked++;
+            update.brevo_company_id = co.id;
+          } else companyErrors.push(co.error);
+        }
+        await db.from(j.table).update(update).eq("id", j.id);
       }),
     );
     // Sans clé ou clé refusée, inutile d'insister sur les lots suivants.
@@ -130,7 +142,7 @@ export async function POST(req: Request) {
     agent: "associe",
     tool: "brevo_sync",
     input: { venture: sp.venture, list_id: listId, selection: ids.length || null },
-    result_summary: `Brevo (${venture.name}, liste ${listId}) : ${sent} contact${s(sent)} envoyé${s(sent)} (dont ${sentWithoutEmail} sans e-mail), ${already} déjà dans cette liste${errors.length ? `, ${errors.length} refusé${s(errors.length)}` : ""}.`,
+    result_summary: `Brevo (${venture.name}, liste ${listId}) : ${sent} contact${s(sent)} envoyé${s(sent)} (dont ${sentWithoutEmail} sans e-mail), ${already} déjà dans cette liste${errors.length ? `, ${errors.length} refusé${s(errors.length)}` : ""}${linked ? `, ${linked} entreprise${s(linked)} reliée${s(linked)}` : ""}${companyErrors.length ? `, ${companyErrors.length} entreprise${s(companyErrors.length)} non reliée${s(companyErrors.length)} (${companyErrors[0]})` : ""}.`,
   });
-  return NextResponse.json({ sent, sentWithoutEmail, already, failed: errors.length, error: errors[0] ?? null, remaining, cursor: batch.length ? keyOf(batch[batch.length - 1]!) : after });
+  return NextResponse.json({ sent, sentWithoutEmail, already, failed: errors.length, error: errors[0] ?? null, linked, companyFailed: companyErrors.length, companyError: companyErrors[0] ?? null, remaining, cursor: batch.length ? keyOf(batch[batch.length - 1]!) : after });
 }

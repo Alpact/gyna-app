@@ -72,19 +72,19 @@ export async function ensureBrevoAttributes(names: string[]): Promise<{ ok: true
 }
 
 /** Un appel à l'API Brevo ; sur « trop de requêtes » (429), attend le délai indiqué puis réessaie. */
-async function brevoCall(key: string, method: "POST" | "PUT", path: string, payload: unknown): Promise<{ status: number; message: string | null }> {
+async function brevoCall(key: string, method: "GET" | "POST" | "PUT" | "PATCH", path: string, payload?: unknown): Promise<{ status: number; message: string | null; body?: any }> {
   for (let attempt = 1; ; attempt++) {
     const res = await fetch(`https://api.brevo.com/v3${path}`, {
       method,
       headers: { "api-key": key, "content-type": "application/json", accept: "application/json" },
-      body: JSON.stringify(payload),
+      ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
     });
     if (res.status === 429 && attempt < 5) {
       const hinted = Number(res.headers.get("retry-after") ?? res.headers.get("x-sib-ratelimit-reset"));
       await new Promise((r) => setTimeout(r, Number.isFinite(hinted) && hinted > 0 ? Math.min(hinted, 10) * 1000 : 1200 * attempt));
       continue;
     }
-    if (res.ok) return { status: res.status, message: null };
+    if (res.ok) return { status: res.status, message: null, body: await res.json().catch(() => null) };
     const body = await res.json().catch(() => null);
     return { status: res.status, message: body?.message ?? res.statusText };
   }
@@ -114,6 +114,50 @@ export async function upsertBrevoContact(listId: number, c: BrevoContact): Promi
     }
     const r = await brevoCall(key, "POST", "/contacts", { ...(c.email ? { email: c.email } : { ext_id: c.extId }), listIds: [listId], updateEnabled: true, attributes });
     return r.message === null ? { ok: true } : { ok: false, error: `Brevo ${r.status} : ${r.message}` };
+  } catch (e) {
+    return { ok: false, error: `Brevo injoignable : ${(e as Error).message}` };
+  }
+}
+
+/** Une entreprise pour le CRM de Brevo (objet « Entreprise », distinct du champ texte ENTREPRISE du contact). */
+export type BrevoCompany = { name: string; website?: string; phone?: string };
+
+/**
+ * Crée l'entreprise dans le CRM de Brevo (ou la met à jour si on connaît déjà son identifiant), puis la relie au contact,
+ * pour que la carte « Entreprises » de la fiche contact soit remplie. Le contact est retrouvé par son e-mail ou son
+ * ext_id. Rend l'identifiant Brevo de l'entreprise, à garder pour ne pas la recréer au prochain envoi.
+ */
+export async function upsertAndLinkBrevoCompany(
+  company: BrevoCompany,
+  contact: { email?: string; extId?: string },
+  knownId?: string | null,
+): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+  const key = env.brevoApiKey();
+  if (!key) return { ok: false, error: "BREVO_API_KEY n'est pas posée dans Vercel." };
+  const domain = (company.website ?? "").replace(/^https?:\/\//, "").replace(/^www\./, "").split(/[/?#]/)[0] || undefined;
+  const attributes: Record<string, string> = {};
+  if (domain) attributes.domain = domain;
+  if (company.phone) attributes.phone_number = company.phone;
+  try {
+    let id = knownId ?? null;
+    if (id) {
+      const r = await brevoCall(key, "PATCH", `/companies/${encodeURIComponent(id)}`, { name: company.name, attributes });
+      // Supprimée entre-temps chez Brevo : on la recrée.
+      if (r.status === 404) id = null;
+      else if (r.message !== null) return { ok: false, error: `Brevo ${r.status} : ${r.message}` };
+    }
+    if (!id) {
+      const r = await brevoCall(key, "POST", "/companies", { name: company.name, attributes });
+      if (r.message !== null || !r.body?.id) return { ok: false, error: `Brevo ${r.status} en créant l'entreprise : ${r.message ?? "pas d'identifiant rendu"}` };
+      id = String(r.body.id);
+    }
+    const who = contact.email ? `/contacts/${encodeURIComponent(contact.email)}` : `/contacts/${encodeURIComponent(contact.extId ?? "")}?identifierType=ext_id`;
+    const found = await brevoCall(key, "GET", who);
+    const contactId = Number(found.body?.id);
+    if (found.message !== null || !Number.isFinite(contactId)) return { ok: false, error: `Brevo ${found.status} : contact introuvable pour le relier (${found.message ?? "sans identifiant"})` };
+    const link = await brevoCall(key, "PATCH", `/companies/link-unlink/${encodeURIComponent(id)}`, { linkContactIds: [contactId] });
+    if (link.message !== null) return { ok: false, error: `Brevo ${link.status} en reliant l'entreprise au contact : ${link.message}` };
+    return { ok: true, id };
   } catch (e) {
     return { ok: false, error: `Brevo injoignable : ${(e as Error).message}` };
   }
